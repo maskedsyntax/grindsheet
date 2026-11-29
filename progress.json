@@ -1,9 +1,10 @@
 {
   "version": 1,
-  "updatedAt": "2026-11-29T17:39:22.491Z",
+  "updatedAt": "2026-11-29T19:01:08.900Z",
   "solved": [
     "contains-duplicate",
     "group-anagrams",
+    "top-k-frequent-elements",
     "two-sum",
     "valid-anagram"
   ]
