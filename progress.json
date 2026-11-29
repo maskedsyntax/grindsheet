@@ -1,8 +1,9 @@
 {
   "version": 1,
-  "updatedAt": "2026-11-20T11:21:09.280Z",
+  "updatedAt": "2026-11-29T17:39:22.491Z",
   "solved": [
     "contains-duplicate",
+    "group-anagrams",
     "two-sum",
     "valid-anagram"
   ]
