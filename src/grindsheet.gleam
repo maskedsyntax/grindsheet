@@ -28,6 +28,8 @@ type Model {
     load_error: String,
     solved: set.Set(String),
     progress_ready: Bool,
+    selected_topics: set.Set(String),
+    picked: Option(parse.Problem),
     filter: String,
     hide_solved: Bool,
     passphrase: String,
@@ -43,6 +45,8 @@ fn init(_) -> #(Model, Effect(Msg)) {
       load_error: "",
       solved: set.new(),
       progress_ready: False,
+      selected_topics: set.new(),
+      picked: None,
       filter: "",
       hide_solved: False,
       passphrase: "",
@@ -64,6 +68,9 @@ type Msg {
   ProgressLoaded(Result(List(String), String))
   PassphraseRestored(String)
   FilterChanged(String)
+  TopicChanged(String, Bool)
+  AllTopics
+  PickRandom(List(parse.Problem))
   HideToggled
   ThemeToggled
   PassphraseChanged(String)
@@ -98,13 +105,32 @@ fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
       Model(..model, passphrase: value),
       effect.none(),
     )
-    FilterChanged(value) -> #(Model(..model, filter: value), effect.none())
+    TopicChanged(name, checked) -> {
+      let selected_topics = case checked {
+        True -> set.insert(model.selected_topics, name)
+        False -> set.delete(model.selected_topics, name)
+      }
+      #(Model(..model, selected_topics:, picked: None), effect.none())
+    }
+    AllTopics -> #(
+      Model(..model, selected_topics: set.new(), picked: None),
+      effect.none(),
+    )
+    PickRandom(problems) -> {
+      let picked =
+        problems |> list.sample(1) |> list.first |> option.from_result
+      #(Model(..model, picked:), effect.none())
+    }
+    FilterChanged(value) -> #(
+      Model(..model, filter: value, picked: None),
+      effect.none(),
+    )
     ThemeToggled -> #(
       model,
       effect.from(fn(_dispatch) { platform.toggle_theme() }),
     )
     HideToggled -> #(
-      Model(..model, hide_solved: !model.hide_solved),
+      Model(..model, hide_solved: !model.hide_solved, picked: None),
       effect.none(),
     )
     PassphraseChanged(value) -> #(
@@ -196,6 +222,24 @@ fn view(model: Model) -> Element(Msg) {
   let total = count_problems(topics)
   let done = count_solved(topics, model.solved)
 
+  let groups =
+    list.filter_map(topics, fn(topic) {
+      case
+        set.is_empty(model.selected_topics)
+        || set.contains(model.selected_topics, topic.name)
+      {
+        False -> Error(Nil)
+        True ->
+          case
+            list.filter(topic.problems, fn(problem) { visible(model, problem) })
+          {
+            [] -> Error(Nil)
+            problems -> Ok(#(topic, problems))
+          }
+      }
+    })
+  let candidates = list.flat_map(groups, fn(group) { group.1 })
+
   html.div([], [
     html.header([attribute.class("wrap head")], [
       html.p([attribute.class("eyebrow")], [html.text("NeetCode 150")]),
@@ -246,6 +290,10 @@ fn view(model: Model) -> Element(Msg) {
           event.on_input(PassphraseChanged),
         ]),
       ]),
+      case topics {
+        [] -> element.none()
+        _ -> practice_controls(model, topics, candidates)
+      },
       html.p(
         [
           attribute.class("notice"),
@@ -254,7 +302,68 @@ fn view(model: Model) -> Element(Msg) {
         [html.text(notice_text(model))],
       ),
     ]),
-    html.main([attribute.class("wrap")], body(model, topics)),
+    html.main([attribute.class("wrap")], body(model, groups)),
+  ])
+}
+
+fn practice_controls(
+  model: Model,
+  topics: List(parse.Topic),
+  candidates: List(parse.Problem),
+) -> Element(Msg) {
+  let count = set.size(model.selected_topics)
+  let summary = case count {
+    0 -> "All topics"
+    1 -> "1 topic selected"
+    _ -> int.to_string(count) <> " topics selected"
+  }
+  html.div([attribute.class("practice")], [
+    html.details([], [
+      html.summary([attribute.class("text-button")], [html.text(summary)]),
+      html.div([attribute.class("topic-options")], [
+        html.button(
+          [
+            attribute.type_("button"),
+            attribute.class("text-button"),
+            attribute.disabled(count == 0),
+            event.on_click(AllTopics),
+          ],
+          [html.text("Show all topics")],
+        ),
+        ..list.map(topics, fn(topic) {
+          html.label([], [
+            html.input([
+              attribute.type_("checkbox"),
+              attribute.checked(set.contains(model.selected_topics, topic.name)),
+              event.on_check(TopicChanged(topic.name, _)),
+            ]),
+            html.text(topic.name),
+          ])
+        })
+      ]),
+    ]),
+    html.button(
+      [
+        attribute.type_("button"),
+        attribute.class("text-button random-button"),
+        attribute.disabled(list.is_empty(candidates)),
+        event.on_click(PickRandom(candidates)),
+      ],
+      [html.text("Pick random problem")],
+    ),
+    html.div(
+      [attribute.class("picked"), attribute.attribute("role", "status")],
+      [
+        case model.picked {
+          Some(problem) ->
+            case list.contains(candidates, problem) {
+              True -> problem_link(problem)
+              False -> element.none()
+            }
+          None -> element.none()
+        },
+      ],
+    ),
   ])
 }
 
@@ -343,52 +452,44 @@ fn notice_text(model: Model) -> String {
   }
 }
 
-fn body(model: Model, topics: List(parse.Topic)) -> List(Element(Msg)) {
+fn body(
+  model: Model,
+  groups: List(#(parse.Topic, List(parse.Problem))),
+) -> List(Element(Msg)) {
   case model.topics, model.load_error {
     None, "" -> [
       html.p([attribute.class("empty")], [html.text("Loading the list…")]),
     ]
     None, message -> [html.p([attribute.class("empty")], [html.text(message)])]
-    Some(_), _ -> {
-      let sections =
-        list.filter_map(topics, fn(topic) { view_topic(model, topic) })
-      case sections {
+    Some(_), _ ->
+      case groups {
         [] -> [
           html.p([attribute.class("empty")], [html.text("Nothing matches.")]),
         ]
-        sections -> sections
+        _ -> list.map(groups, fn(group) { view_topic(model, group.0, group.1) })
       }
-    }
   }
 }
 
-fn view_topic(model: Model, topic: parse.Topic) -> Result(Element(Msg), Nil) {
-  let rows =
-    list.filter_map(topic.problems, fn(problem) {
-      case visible(model, problem) {
-        True -> Ok(view_problem(model, problem))
-        False -> Error(Nil)
-      }
-    })
-
-  case rows {
-    [] -> Error(Nil)
-    rows -> {
-      let done = count_solved_problems(topic.problems, model.solved)
-      let total = list.length(topic.problems)
-      Ok(
-        html.section([attribute.class("topic")], [
-          html.div([attribute.class("topic-head")], [
-            html.h2([], [html.text(topic.name)]),
-            html.span([attribute.class("topic-count")], [
-              html.text(int.to_string(done) <> "/" <> int.to_string(total)),
-            ]),
-          ]),
-          html.ul([], rows),
-        ]),
-      )
-    }
-  }
+fn view_topic(
+  model: Model,
+  topic: parse.Topic,
+  problems: List(parse.Problem),
+) -> Element(Msg) {
+  let done = count_solved_problems(topic.problems, model.solved)
+  let total = list.length(topic.problems)
+  html.section([attribute.class("topic")], [
+    html.div([attribute.class("topic-head")], [
+      html.h2([], [html.text(topic.name)]),
+      html.span([attribute.class("topic-count")], [
+        html.text(int.to_string(done) <> "/" <> int.to_string(total)),
+      ]),
+    ]),
+    html.ul(
+      [],
+      list.map(problems, fn(problem) { view_problem(model, problem) }),
+    ),
+  ])
 }
 
 fn view_problem(model: Model, problem: parse.Problem) -> Element(Msg) {
@@ -413,15 +514,19 @@ fn view_problem(model: Model, problem: parse.Problem) -> Element(Msg) {
         }),
         event.on_check(Toggled(problem.slug, _)),
       ]),
-      html.a(
-        [
-          attribute.href(problem.url),
-          attribute.target("_blank"),
-          attribute.rel("noreferrer noopener"),
-        ],
-        [html.text(problem.title)],
-      ),
+      problem_link(problem),
     ],
+  )
+}
+
+fn problem_link(problem: parse.Problem) -> Element(Msg) {
+  html.a(
+    [
+      attribute.href(problem.url),
+      attribute.target("_blank"),
+      attribute.rel("noreferrer noopener"),
+    ],
+    [html.text(problem.title)],
   )
 }
 
