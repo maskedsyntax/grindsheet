@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-11-30T17:14:12.616Z",
+  "updatedAt": "2026-12-01T18:27:15.081Z",
   "solved": [
     "contains-duplicate",
     "encode-and-decode-strings",
@@ -8,6 +8,7 @@
     "product-of-array-except-self",
     "top-k-frequent-elements",
     "two-sum",
-    "valid-anagram"
+    "valid-anagram",
+    "valid-sudoku"
   ]
 }
